@@ -15,7 +15,6 @@ const TABS = [
   { id: 'chat', labelKey: 'nav.chat', icon: '💬' },
   { id: 'prompt-lab', labelKey: 'nav.promptLab', icon: '🧪' },
   { id: 'project-generator', labelKey: 'nav.projectGenerator', icon: '🚀' },
-  { id: 'models', labelKey: 'nav.models', icon: '🤖' },
   { id: 'utilities', labelKey: 'nav.utilities', icon: '🛠️' },
   { id: 'file-analyzer', labelKey: 'nav.fileAnalyzer', icon: '📄' },
   { id: 'usage', labelKey: 'nav.usage', icon: '📊' },

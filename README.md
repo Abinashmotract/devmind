@@ -73,10 +73,35 @@ DevMind/
 
 ## 🚀 Quick Start
 
+### 🆓 FREE Option: Use Local Ollama (No API Key Needed!)
+
+**Agar aap free mein use karna chahte hain, toh Ollama install karein:**
+
+```bash
+# Quick setup script run karein
+./setup-ollama.sh
+
+# Ya manually:
+curl -fsSL https://ollama.com/install.sh | sh
+ollama serve
+ollama pull llama3.2
+```
+
+**Phir backend/.env mein:**
+```env
+USE_LOCAL_OLLAMA=true
+OLLAMA_LOCAL_URL=http://localhost:11434
+AI_MODEL=llama3.2
+```
+
+**Detailed guide:** See [FREE_MODEL_TRAINING_GUIDE.md](./FREE_MODEL_TRAINING_GUIDE.md)
+
+---
+
 ### Prerequisites
 - Node.js 18+ and npm/yarn
-- At least one AI API key (OpenAI, Anthropic, or DeepSeek)
-- Optional: Local LLM (Ollama/LM Studio) for local models
+- **Option 1 (FREE):** Ollama for local models (no API key needed!)
+- **Option 2:** At least one AI API key (OpenAI, Anthropic, or DeepSeek)
 
 ### Step 1: Backend Setup
 
@@ -90,6 +115,20 @@ cp .env.example .env
 ```
 
 **Backend .env Configuration:**
+
+**Option 1: FREE Local Ollama (Recommended for free usage)**
+```env
+PORT=5000
+NODE_ENV=development
+FRONTEND_URL=http://localhost:3000
+
+# FREE - No API key needed!
+USE_LOCAL_OLLAMA=true
+OLLAMA_LOCAL_URL=http://localhost:11434
+AI_MODEL=llama3.2
+```
+
+**Option 2: Cloud API (Paid)**
 ```env
 PORT=5000
 NODE_ENV=development

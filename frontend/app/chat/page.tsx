@@ -10,6 +10,7 @@ interface Message {
   content: string
   timestamp: Date
   id: string
+  isEditing?: boolean
 }
 
 export default function ChatPage() {
@@ -18,10 +19,43 @@ export default function ChatPage() {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [drawerOpen, setDrawerOpen] = useState(false)
+  const [editingId, setEditingId] = useState<string | null>(null)
+  const [isRecording, setIsRecording] = useState(false)
+  const [recognition, setRecognition] = useState<any>(null)
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const router = useRouter()
   const { theme, toggleTheme } = useTheme()
+
+  // Initialize speech recognition
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition
+      if (SpeechRecognition) {
+        const recognitionInstance = new SpeechRecognition()
+        recognitionInstance.continuous = false
+        recognitionInstance.interimResults = false
+        recognitionInstance.lang = 'en-US'
+        
+        recognitionInstance.onresult = (event: any) => {
+          const transcript = event.results[0][0].transcript
+          setInput(prev => prev + (prev ? ' ' : '') + transcript)
+          setIsRecording(false)
+        }
+        
+        recognitionInstance.onerror = (event: any) => {
+          console.error('Speech recognition error:', event.error)
+          setIsRecording(false)
+        }
+        
+        recognitionInstance.onend = () => {
+          setIsRecording(false)
+        }
+        
+        setRecognition(recognitionInstance)
+      }
+    }
+  }, [])
 
   useEffect(() => {
     // Check if user is logged in
@@ -49,20 +83,38 @@ export default function ChatPage() {
       role: 'user',
       content: input.trim(),
       timestamp: new Date(),
-      id: `user-${Date.now()}-${Math.random()}`
+      id: editingId || `user-${Date.now()}-${Math.random()}`
     }
 
-    setMessages(prev => [...prev, userMessage])
+    // If editing, replace the message and remove all messages after it
+    let conversationHistory: Array<{role: string, content: string}> = []
+    if (editingId) {
+      const editIndex = messages.findIndex(m => m.id === editingId)
+      if (editIndex !== -1) {
+        // Keep messages before the edited one
+        const messagesBeforeEdit = messages.slice(0, editIndex)
+        conversationHistory = messagesBeforeEdit.map(msg => ({
+          role: msg.role,
+          content: msg.content
+        }))
+        // Replace the edited message and remove all after it
+        setMessages(prev => [...prev.slice(0, editIndex), userMessage])
+        setEditingId(null)
+      }
+    } else {
+      // Normal new message
+      setMessages(prev => [...prev, userMessage])
+      conversationHistory = messages.map(msg => ({
+        role: msg.role,
+        content: msg.content
+      }))
+    }
+
     setInput('')
     setLoading(true)
     setError(null)
 
     try {
-      // Build conversation history (excluding timestamps for API)
-      const conversationHistory = messages.map(msg => ({
-        role: msg.role,
-        content: msg.content
-      }))
 
       const backendUrl = process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:5000'
       
@@ -79,9 +131,9 @@ export default function ChatPage() {
         throw new Error('Cannot connect to backend server. Please make sure the backend is running on ' + backendUrl)
       }
       
-      // Better error handling with timeout
+      // Better error handling with timeout (increased for complex queries)
       const controller = new AbortController()
-      const timeoutId = setTimeout(() => controller.abort(), 60000) // 60 second timeout
+      const timeoutId = setTimeout(() => controller.abort(), 180000) // 3 minutes timeout for complex queries
 
       const response = await fetch(`${backendUrl}/api/ai/chat`, {
         method: 'POST',
@@ -128,10 +180,16 @@ export default function ChatPage() {
       
       let errorMessage = 'Failed to get response from AI'
       if (err instanceof Error) {
-        if (err.name === 'AbortError') {
-          errorMessage = 'Request timeout. Please try again.'
+        if (err.name === 'AbortError' || err.message.includes('timeout')) {
+          errorMessage = 'Request timed out. Complex queries may take longer. Please try:\n' +
+            '1. Using a simpler query\n' +
+            '2. Breaking your request into smaller parts\n' +
+            '3. Using a faster model (phi or gemma:2b)'
         } else if (err.message.includes('Failed to fetch') || err.message.includes('NetworkError')) {
-          errorMessage = 'Cannot connect to server. Please check if the backend is running.'
+          errorMessage = 'Network error. Please check:\n' +
+            '1. Backend server is running\n' +
+            '2. Ollama is running: ollama serve\n' +
+            '3. Your internet connection'
         } else {
           errorMessage = err.message
         }
@@ -149,6 +207,42 @@ export default function ChatPage() {
   const handleClearChat = () => {
     setMessages([])
     setError(null)
+    setEditingId(null)
+  }
+
+  const handleCopyMessage = async (content: string) => {
+    try {
+      await navigator.clipboard.writeText(content)
+      // You could add a toast notification here
+    } catch (err) {
+      console.error('Failed to copy:', err)
+    }
+  }
+
+  const handleEditMessage = (messageId: string, content: string) => {
+    setEditingId(messageId)
+    setInput(content)
+    inputRef.current?.focus()
+  }
+
+  const handleStartRecording = () => {
+    if (recognition && !isRecording) {
+      try {
+        recognition.start()
+        setIsRecording(true)
+      } catch (err) {
+        console.error('Failed to start recording:', err)
+      }
+    } else if (!recognition) {
+      alert('Speech recognition is not supported in your browser. Please use Chrome or Edge.')
+    }
+  }
+
+  const handleStopRecording = () => {
+    if (recognition && isRecording) {
+      recognition.stop()
+      setIsRecording(false)
+    }
   }
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -271,7 +365,40 @@ export default function ChatPage() {
                     : 'bg-white dark:bg-gray-800 text-gray-900 dark:text-white border border-gray-200 dark:border-gray-700 rounded-tl-sm backdrop-blur-sm'
                 }`}>
                   <div className="whitespace-pre-wrap break-words leading-relaxed">{message.content}</div>
-                  <div className={`text-xs mt-2 flex items-center space-x-1 ${
+                  
+                  {/* Action Buttons - Show on hover */}
+                  <div className="absolute top-2 right-2 opacity-0 group-hover:opacity-100 transition-opacity flex gap-1">
+                    <button
+                      onClick={() => handleCopyMessage(message.content)}
+                      className={`p-1.5 rounded-lg transition-all ${
+                        message.role === 'user'
+                          ? 'bg-white/20 hover:bg-white/30 text-white'
+                          : 'bg-gray-100 dark:bg-gray-700 hover:bg-gray-200 dark:hover:bg-gray-600 text-gray-600 dark:text-gray-300'
+                      }`}
+                      title="Copy message"
+                    >
+                      <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" />
+                      </svg>
+                    </button>
+                    {message.role === 'user' && (
+                      <button
+                        onClick={() => handleEditMessage(message.id, message.content)}
+                        className={`p-1.5 rounded-lg transition-all ${
+                          message.role === 'user'
+                            ? 'bg-white/20 hover:bg-white/30 text-white'
+                            : 'bg-gray-100 dark:bg-gray-700 hover:bg-gray-200 dark:hover:bg-gray-600 text-gray-600 dark:text-gray-300'
+                        }`}
+                        title="Edit message"
+                      >
+                        <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
+                        </svg>
+                      </button>
+                    )}
+                  </div>
+                  
+                  <div className={`text-xs mt-2 flex items-center justify-between ${
                     message.role === 'user'
                       ? 'text-primary-100'
                       : 'text-gray-500 dark:text-gray-400'
@@ -340,14 +467,32 @@ export default function ChatPage() {
                     e.target.style.height = `${Math.min(e.target.scrollHeight, 120)}px`
                   }}
                   onKeyDown={handleKeyDown}
-                  placeholder="Type your message... (Press Enter to send, Shift+Enter for new line)"
+                  placeholder={editingId ? "Editing message... (Press Enter to send)" : "Type your message... (Press Enter to send, Shift+Enter for new line)"}
                   disabled={loading}
                   rows={1}
-                  className="w-full px-4 py-3 pr-12 bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-600 rounded-2xl focus:ring-2 focus:ring-primary-500 focus:border-transparent dark:text-white placeholder-gray-400 dark:placeholder-gray-500 resize-none outline-none transition-all disabled:opacity-50 disabled:cursor-not-allowed shadow-sm"
+                  className="w-full px-4 py-3 pr-24 bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-600 rounded-2xl focus:ring-2 focus:ring-primary-500 focus:border-transparent dark:text-white placeholder-gray-400 dark:placeholder-gray-500 resize-none outline-none transition-all disabled:opacity-50 disabled:cursor-not-allowed shadow-sm"
                   style={{ minHeight: '48px', maxHeight: '120px', overflowY: 'auto' }}
                 />
-                <div className="absolute right-3 bottom-3 text-xs text-gray-400 dark:text-gray-500">
-                  {input.length}/2000
+                <div className="absolute right-12 bottom-3 flex items-center gap-2">
+                  {/* Mic Button */}
+                  <button
+                    type="button"
+                    onClick={isRecording ? handleStopRecording : handleStartRecording}
+                    disabled={loading}
+                    className={`p-2 rounded-lg transition-all ${
+                      isRecording
+                        ? 'bg-red-500 text-white animate-pulse'
+                        : 'text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-700'
+                    } disabled:opacity-50 disabled:cursor-not-allowed`}
+                    title={isRecording ? 'Stop recording' : 'Start voice input'}
+                  >
+                    <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 11a7 7 0 01-7 7m0 0a7 7 0 01-7-7m7 7v4m0 0H8m4 0h4m-4-8a3 3 0 01-3-3V5a3 3 0 116 0v6a3 3 0 01-3 3z" />
+                    </svg>
+                  </button>
+                  <div className="text-xs text-gray-400 dark:text-gray-500">
+                    {input.length}/2000
+                  </div>
                 </div>
               </div>
               <button

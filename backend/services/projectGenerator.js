@@ -2,7 +2,7 @@
  * AI Project Generator Service
  * Generates complete project structures from developer prompts
  */
-import { aiOrchestrator } from './ai/AIOrchestrator.js'
+import { chatWithAI } from './aiService.js'
 
 const SYSTEM_PROMPT = `You are an AI project architect. Generate clean, minimal, production-ready folder structures and boilerplate code based on the user's description.
 
@@ -41,10 +41,9 @@ Return ONLY valid JSON, no markdown, no explanations.`
 /**
  * Generate project structure from developer prompt
  * @param {string} prompt - Developer's project description
- * @param {string} providerId - AI provider to use
  * @returns {Promise<Object>} Generated project structure
  */
-export async function generateProject(prompt, providerId = 'openai') {
+export async function generateProject(prompt) {
   if (!prompt || prompt.trim().length < 10) {
     throw new Error('Prompt must be at least 10 characters long')
   }
@@ -53,7 +52,7 @@ export async function generateProject(prompt, providerId = 'openai') {
     throw new Error('Prompt must be less than 2000 characters')
   }
 
-  const userPrompt = `Generate a complete project structure for: ${prompt}
+  const userPrompt = `${SYSTEM_PROMPT}\n\nGenerate a complete project structure for: ${prompt}
 
 Please provide the project structure in the required JSON format. Include:
 1. All necessary folders
@@ -63,18 +62,7 @@ Please provide the project structure in the required JSON format. Include:
 5. Minimal but functional boilerplate code`
 
   try {
-    const response = await aiOrchestrator.chat({
-      providerId,
-      model: undefined, // Use provider default
-      messages: [
-        { role: 'user', content: userPrompt }
-      ],
-      systemPrompt: SYSTEM_PROMPT,
-      options: {
-        temperature: 0.7,
-        max_tokens: 8000 // More tokens for complete projects
-      }
-    })
+    const response = await chatWithAI(userPrompt, [])
 
     // Parse the JSON response
     let projectData
@@ -99,8 +87,8 @@ Please provide the project structure in the required JSON format. Include:
     return normalizeProjectStructure(projectData, prompt)
 
   } catch (error) {
-    if (error.message.includes('not found')) {
-      throw new Error('AI provider not available. Please configure a provider first.')
+    if (error.message.includes('not configured')) {
+      throw new Error('AI service is not configured. Please set AI_API_KEY environment variable.')
     }
     throw error
   }

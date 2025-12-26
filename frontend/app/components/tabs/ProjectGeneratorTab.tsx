@@ -26,49 +26,12 @@ export default function ProjectGeneratorTab() {
   const [project, setProject] = useState<Project | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [providers, setProviders] = useState<any[]>([])
-  const [selectedProvider, setSelectedProvider] = useState('')
   const [expandedPaths, setExpandedPaths] = useState<Set<string>>(new Set())
   const [selectedFile, setSelectedFile] = useState<ProjectFile | null>(null)
-
-  useEffect(() => {
-    fetchProviders()
-  }, [])
-
-  const fetchProviders = async () => {
-    try {
-      const backendUrl = process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:5000'
-      const response = await fetch(`${backendUrl}/api/ai/providers`)
-      const data = await response.json()
-      console.log('Providers data:', data) // Debug log
-      if (data.success) {
-        if (data.providers && data.providers.length > 0) {
-          setProviders(data.providers)
-          setSelectedProvider(data.providers[0].id)
-          setError(null)
-        } else {
-          setError('No AI providers available. Please add a provider from the Models tab.')
-          setProviders([])
-        }
-      } else {
-        setError('Failed to load providers')
-        setProviders([])
-      }
-    } catch (err) {
-      console.error('Failed to fetch providers:', err)
-      setError('Failed to connect to backend. Please ensure the backend server is running.')
-      setProviders([])
-    }
-  }
 
   const handleGenerate = async () => {
     if (!prompt.trim() || prompt.length < 10) {
       setError('Please enter a detailed project description (at least 10 characters)')
-      return
-    }
-
-    if (!selectedProvider) {
-      setError('Please select an AI provider')
       return
     }
 
@@ -82,8 +45,7 @@ export default function ProjectGeneratorTab() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          prompt: prompt.trim(),
-          providerId: selectedProvider
+          prompt: prompt.trim()
         })
       })
 
@@ -256,31 +218,6 @@ export default function ProjectGeneratorTab() {
           <div className="space-y-4">
             <div className="bg-white dark:bg-gray-800 rounded-xl p-6 border border-gray-200 dark:border-gray-700">
               <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                {t('projectGen.selectProvider')}
-              </label>
-              <select
-                value={selectedProvider}
-                onChange={(e) => setSelectedProvider(e.target.value)}
-                className="w-full px-4 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-900 text-gray-900 dark:text-white mb-4"
-                disabled={providers.length === 0}
-              >
-                {providers.length === 0 ? (
-                  <option value="">No providers available</option>
-                ) : (
-                  providers.map(provider => (
-                    <option key={provider.id} value={provider.id}>
-                      {provider.name}
-                    </option>
-                  ))
-                )}
-              </select>
-              {providers.length === 0 && (
-                <p className="text-xs text-yellow-600 dark:text-yellow-400 mb-4">
-                  ⚠️ No providers configured. Go to <strong>Models</strong> tab to add a provider.
-                </p>
-              )}
-
-              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
                 {t('projectGen.projectDescription')} *
               </label>
               <textarea
@@ -296,7 +233,7 @@ export default function ProjectGeneratorTab() {
 
               <button
                 onClick={handleGenerate}
-                disabled={loading || !prompt.trim() || !selectedProvider}
+                disabled={loading || !prompt.trim()}
                 className="w-full mt-4 px-6 py-3 bg-primary-600 hover:bg-primary-700 text-white rounded-lg disabled:opacity-50 disabled:cursor-not-allowed transition-all"
               >
                 {loading ? (

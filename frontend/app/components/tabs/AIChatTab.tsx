@@ -1,17 +1,15 @@
 'use client'
 
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useRef, FormEvent } from 'react'
 import { useTheme } from '../../contexts/ThemeContext'
 import { useLanguage } from '../../contexts/LanguageContext'
-import SetupWizard from '../SetupWizard'
 
 interface Message {
   role: 'user' | 'assistant'
   content: string
   timestamp: Date
   id: string
-  provider?: string
-  model?: string
+  isEditing?: boolean
 }
 
 export default function AIChatTab() {
@@ -19,165 +17,152 @@ export default function AIChatTab() {
   const [input, setInput] = useState('')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [providers, setProviders] = useState<any[]>([])
-  const [selectedProvider, setSelectedProvider] = useState('')
-  const [selectedModel, setSelectedModel] = useState('')
-  const [systemPrompt, setSystemPrompt] = useState('You are a helpful AI assistant for developers.')
-  const [showSystemPrompt, setShowSystemPrompt] = useState(false)
-  const [showSetupWizard, setShowSetupWizard] = useState(false)
-  const [providersLoaded, setProvidersLoaded] = useState(false)
+  const [editingId, setEditingId] = useState<string | null>(null)
+  const [isRecording, setIsRecording] = useState(false)
+  const [recognition, setRecognition] = useState<any>(null)
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const { theme } = useTheme()
   const { t } = useLanguage()
 
+  // Initialize speech recognition
   useEffect(() => {
-    fetchProviders()
+    if (typeof window !== 'undefined') {
+      const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition
+      if (SpeechRecognition) {
+        const recognitionInstance = new SpeechRecognition()
+        recognitionInstance.continuous = false
+        recognitionInstance.interimResults = false
+        recognitionInstance.lang = 'en-US'
+        
+        recognitionInstance.onresult = (event: any) => {
+          const transcript = event.results[0][0].transcript
+          setInput(prev => prev + (prev ? ' ' : '') + transcript)
+          setIsRecording(false)
+        }
+        
+        recognitionInstance.onerror = (event: any) => {
+          console.error('Speech recognition error:', event.error)
+          setIsRecording(false)
+        }
+        
+        recognitionInstance.onend = () => {
+          setIsRecording(false)
+        }
+        
+        setRecognition(recognitionInstance)
+      }
+    }
   }, [])
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
   }, [messages, loading])
 
-  const fetchProviders = async () => {
-    try {
-      const backendUrl = process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:5000'
-      
-      // Add timeout and better error handling
-      const controller = new AbortController()
-      const timeoutId = setTimeout(() => controller.abort(), 5000) // 5 second timeout
-      
-      const response = await fetch(`${backendUrl}/api/ai/providers`, {
-        method: 'GET',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        signal: controller.signal
-      }).catch((fetchError) => {
-        clearTimeout(timeoutId)
-        if (fetchError.name === 'AbortError') {
-          throw new Error('Request timeout. Please check if the backend server is running.')
-        }
-        throw new Error(`Failed to connect to backend: ${fetchError.message}. Please ensure the backend server is running on ${backendUrl}`)
-      })
-      
-      clearTimeout(timeoutId)
-      
-      if (!response.ok) {
-        throw new Error(`Backend responded with status ${response.status}`)
-      }
-      
-      const data = await response.json()
-      setProvidersLoaded(true)
-      
-      if (data.success && data.providers && data.providers.length > 0) {
-        setProviders(data.providers)
-        // Auto-select first provider if none selected
-        if (!selectedProvider) {
-          setSelectedProvider(data.providers[0].id)
-          if (data.providers[0].models && data.providers[0].models.length > 0) {
-            setSelectedModel(data.providers[0].models[0])
-          }
-        }
-        setError(null)
-        setShowSetupWizard(false)
-      } else {
-        // No providers - show setup wizard
-        setProviders([])
-        setShowSetupWizard(true)
-        setError(null)
-      }
-    } catch (err) {
-      console.error('Failed to fetch providers:', err)
-      setProvidersLoaded(true)
-      const errorMessage = err instanceof Error 
-        ? err.message 
-        : 'Failed to connect to backend. Please ensure the backend server is running.'
-      setError(errorMessage)
-      setProviders([])
-      setShowSetupWizard(true)
-    }
-  }
+  useEffect(() => {
+    inputRef.current?.focus()
+  }, [])
 
-  const handleSetupComplete = () => {
-    setShowSetupWizard(false)
-    fetchProviders()
-  }
-
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
     if (!input.trim() || loading) return
-    
-    if (!selectedProvider) {
-      setError(t('chat.selectProviderFirst'))
-      return
-    }
 
     const userMessage: Message = {
       role: 'user',
       content: input.trim(),
       timestamp: new Date(),
-      id: `user-${Date.now()}`
+      id: editingId || `user-${Date.now()}-${Math.random()}`
     }
 
-    setMessages(prev => [...prev, userMessage])
+    // If editing, replace the message and remove all messages after it
+    let conversationHistory: Array<{role: string, content: string}> = []
+    if (editingId) {
+      const editIndex = messages.findIndex(m => m.id === editingId)
+      if (editIndex !== -1) {
+        // Keep messages before the edited one
+        const messagesBeforeEdit = messages.slice(0, editIndex)
+        conversationHistory = messagesBeforeEdit.map(msg => ({
+          role: msg.role,
+          content: msg.content
+        }))
+        // Replace the edited message and remove all after it
+        setMessages(prev => [...prev.slice(0, editIndex), userMessage])
+        setEditingId(null)
+      }
+    } else {
+      // Normal new message
+      setMessages(prev => [...prev, userMessage])
+      conversationHistory = messages.map(msg => ({
+        role: msg.role,
+        content: msg.content
+      }))
+    }
+
     setInput('')
     setLoading(true)
     setError(null)
 
     try {
       const backendUrl = process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:5000'
-      const conversationHistory = messages.map(msg => ({
-        role: msg.role,
-        content: msg.content
-      }))
+
+      // Increased timeout for complex queries (180 seconds = 3 minutes)
+      // Complex queries like project setup need more time
+      const controller = new AbortController()
+      const timeoutId = setTimeout(() => controller.abort(), 180000) // 3 minutes
 
       const response = await fetch(`${backendUrl}/api/ai/chat`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          providerId: selectedProvider,
-          model: selectedModel || undefined,
           message: userMessage.content,
-          conversationHistory,
-          systemPrompt: showSystemPrompt ? systemPrompt : undefined,
-          options: { temperature: 0.7 }
-        })
+          conversationHistory
+        }),
+        signal: controller.signal
       })
+
+      clearTimeout(timeoutId)
 
       if (!response.ok) {
         const errorData = await response.json().catch(() => ({}))
-        let errorMessage = errorData.error || errorData.message || `HTTP error! status: ${response.status}`
-        
-        // Better error messages for common issues
-        if (errorMessage.includes('API key') || errorMessage.includes('Incorrect API key')) {
-          errorMessage = `Invalid API key. Click "Setup Provider" button above to add a provider with a valid API key, or go to Models tab to update existing provider.`
-        } else if (errorMessage.includes('not found') || errorMessage.includes('Provider not found')) {
-          errorMessage = `Provider not configured. Click "Setup Provider" button above to add your first provider.`
-        }
-        
+        const errorMessage = errorData.error || errorData.message || `HTTP error! status: ${response.status}`
         throw new Error(errorMessage)
       }
 
       const data = await response.json()
 
-      if (!data.content) {
+      if (!data.response && !data.content) {
         throw new Error('Invalid response format from server')
       }
 
       const assistantMessage: Message = {
         role: 'assistant',
-        content: data.content,
+        content: data.response || data.content || '',
         timestamp: new Date(),
-        id: `assistant-${Date.now()}-${Math.random()}`,
-        provider: data.provider,
-        model: data.model
+        id: `assistant-${Date.now()}-${Math.random()}`
       }
 
       setMessages(prev => [...prev, assistantMessage])
     } catch (err) {
       console.error('Chat error:', err)
-      setError(err instanceof Error ? err.message : 'Failed to get response')
+      
+      let errorMessage = 'Failed to get response'
+      if (err instanceof Error) {
+        if (err.name === 'AbortError' || err.message.includes('timeout')) {
+          errorMessage = 'Request timed out. Complex queries may take longer. Please try:\n' +
+            '1. Using a simpler query\n' +
+            '2. Breaking your request into smaller parts\n' +
+            '3. Using a faster model (phi or gemma:2b)'
+        } else if (err.message.includes('fetch failed') || err.message.includes('network')) {
+          errorMessage = 'Network error. Please check:\n' +
+            '1. Backend server is running\n' +
+            '2. Ollama is running: ollama serve\n' +
+            '3. Your internet connection'
+        } else {
+          errorMessage = err.message
+        }
+      }
+      
+      setError(errorMessage)
       setMessages(prev => prev.filter(msg => msg.id !== userMessage.id))
     } finally {
       setLoading(false)
@@ -188,167 +173,181 @@ export default function AIChatTab() {
   const handleClearChat = () => {
     setMessages([])
     setError(null)
+    setEditingId(null)
   }
 
-  const currentProvider = providers.find(p => p.id === selectedProvider)
+  const handleCopyMessage = async (content: string) => {
+    try {
+      await navigator.clipboard.writeText(content)
+      // You could add a toast notification here
+    } catch (err) {
+      console.error('Failed to copy:', err)
+    }
+  }
 
-  // Show setup wizard if no providers
-  if (showSetupWizard && providersLoaded && providers.length === 0) {
-    return <SetupWizard onComplete={handleSetupComplete} />
+  const handleEditMessage = (messageId: string, content: string) => {
+    setEditingId(messageId)
+    setInput(content)
+    inputRef.current?.focus()
+  }
+
+  const handleStartRecording = () => {
+    if (recognition && !isRecording) {
+      try {
+        recognition.start()
+        setIsRecording(true)
+      } catch (err) {
+        console.error('Failed to start recording:', err)
+      }
+    } else if (!recognition) {
+      alert('Speech recognition is not supported in your browser. Please use Chrome or Edge.')
+    }
+  }
+
+  const handleStopRecording = () => {
+    if (recognition && isRecording) {
+      recognition.stop()
+      setIsRecording(false)
+    }
+  }
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault()
+      if (!loading && input.trim()) {
+        handleSubmit(e as any)
+      }
+    }
   }
 
   return (
-    <div className="flex flex-col h-full">
-      {/* Toolbar */}
-      <div className="p-4 bg-white dark:bg-gray-900 border-b border-gray-200 dark:border-gray-800">
-        <div className="flex items-center space-x-4">
-          <select
-            value={selectedProvider}
-            onChange={(e) => {
-              setSelectedProvider(e.target.value)
-              const provider = providers.find(p => p.id === e.target.value)
-              if (provider && provider.models.length > 0) {
-                setSelectedModel(provider.models[0])
-              }
-            }}
-            className="px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-white"
-          >
-            {!providersLoaded ? (
-              <option value="">{t('common.loading')}</option>
-            ) : providers.length === 0 ? (
-              <option value="">{t('chat.noProvider')}</option>
-            ) : (
-              <>
-                {!selectedProvider && <option value="">{t('chat.selectProvider')}</option>}
-                {providers.map(provider => (
-                  <option key={provider.id} value={provider.id}>
-                    {provider.name}
-                  </option>
-                ))}
-              </>
-            )}
-          </select>
-
-          {providers.length === 0 && providersLoaded && (
-            <button
-              onClick={() => setShowSetupWizard(true)}
-              className="px-4 py-2 bg-primary-600 hover:bg-primary-700 text-white rounded-lg text-sm whitespace-nowrap"
-            >
-              + {t('chat.setupProvider')}
-            </button>
-          )}
-
-          {currentProvider && currentProvider.models.length > 0 && (
-            <select
-              value={selectedModel}
-              onChange={(e) => setSelectedModel(e.target.value)}
-              className="px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-white"
-            >
-              {currentProvider.models.map((model: string) => (
-                <option key={model} value={model}>{model}</option>
-              ))}
-            </select>
-          )}
-
-          <button
-            onClick={() => setShowSystemPrompt(!showSystemPrompt)}
-            className={`px-3 py-2 rounded-lg text-sm transition-all ${
-              showSystemPrompt
-                ? 'bg-primary-100 dark:bg-primary-900 text-primary-700 dark:text-primary-300'
-                : 'bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-300'
-            }`}
-          >
-            {showSystemPrompt ? t('chat.hideSystemPrompt') : t('chat.editSystemPrompt')}
-          </button>
-
-          <button
-            onClick={handleClearChat}
-            className="px-3 py-2 rounded-lg text-sm bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-700 transition-all"
-          >
-            {t('chat.clearChat')}
-          </button>
-        </div>
-
-        {showSystemPrompt && (
-          <div className="mt-4">
-            <textarea
-              value={systemPrompt}
-              onChange={(e) => setSystemPrompt(e.target.value)}
-              placeholder={t('chat.systemPrompt')}
-              className="w-full px-3 py-2 border border-gray-300 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 text-gray-900 dark:text-white resize-none"
-              rows={3}
-            />
-          </div>
-        )}
-      </div>
-
-      {/* Messages */}
-      <div className="flex-1 overflow-y-auto p-6">
+    <div className="flex flex-col h-full bg-gradient-to-br from-gray-50 via-white to-gray-50 dark:from-gray-950 dark:via-gray-900 dark:to-gray-950">
+      {/* Messages Container */}
+      <div className="flex-1 overflow-y-auto px-4 py-6">
         <div className="max-w-4xl mx-auto space-y-6">
           {messages.length === 0 && (
             <div className="text-center py-20">
-              <div className="inline-flex items-center justify-center w-20 h-20 rounded-full bg-gradient-to-br from-primary-500 to-primary-700 dark:from-primary-600 dark:to-primary-800 mb-6">
-                <span className="text-4xl">💬</span>
+              <div className="inline-flex items-center justify-center w-20 h-20 rounded-full bg-gradient-to-br from-primary-500 to-primary-700 dark:from-primary-600 dark:to-primary-800 mb-6 shadow-lg">
+                <svg className="w-10 h-10 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z" />
+                </svg>
               </div>
-              <h3 className="text-2xl font-bold text-gray-900 dark:text-white mb-2">
-                {t('chat.startConversation')}
-              </h3>
-              <p className="text-gray-600 dark:text-gray-400">
-                {t('chat.selectModelPrompt')}
+              <h2 className="text-3xl font-bold text-gray-900 dark:text-white mb-3">
+                {t('chat.startConversation') || 'Start a conversation'}
+              </h2>
+              <p className="text-lg text-gray-600 dark:text-gray-400 max-w-md mx-auto">
+                Ask me anything about development, coding, or get help with your projects
               </p>
             </div>
           )}
 
-          {messages.map((message) => (
+          {messages.map((message, index) => (
             <div
               key={message.id}
               className={`flex ${message.role === 'user' ? 'justify-end' : 'justify-start'}`}
             >
-              <div className={`max-w-3xl rounded-2xl px-4 py-3 ${
-                message.role === 'user'
-                  ? 'bg-primary-600 text-white rounded-tr-sm'
-                  : 'bg-white dark:bg-gray-800 text-gray-900 dark:text-white border border-gray-200 dark:border-gray-700 rounded-tl-sm'
-              }`}>
-                <div className="whitespace-pre-wrap break-words">{message.content}</div>
-                <div className={`text-xs mt-2 ${
-                  message.role === 'user' ? 'text-primary-100' : 'text-gray-500 dark:text-gray-400'
+              <div className={`flex items-start space-x-3 max-w-[85%] sm:max-w-[75%] ${message.role === 'user' ? 'flex-row-reverse space-x-reverse' : ''}`}>
+                {/* Avatar */}
+                <div className={`flex-shrink-0 w-8 h-8 rounded-full flex items-center justify-center ${
+                  message.role === 'user' 
+                    ? 'bg-gradient-to-br from-primary-500 to-primary-600 shadow-lg' 
+                    : 'bg-gradient-to-br from-gray-400 to-gray-500 dark:from-gray-600 dark:to-gray-700 shadow-lg'
                 }`}>
-                  {message.timestamp.toLocaleTimeString()} 
-                  {message.model && ` • ${message.model}`}
+                  {message.role === 'user' ? (
+                    <svg className="w-5 h-5 text-white" fill="currentColor" viewBox="0 0 20 20">
+                      <path fillRule="evenodd" d="M10 9a3 3 0 100-6 3 3 0 000 6zm-7 9a7 7 0 1114 0H3z" clipRule="evenodd" />
+                    </svg>
+                  ) : (
+                    <svg className="w-5 h-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z" />
+                    </svg>
+                  )}
+                </div>
+                
+                {/* Message Bubble */}
+                <div className={`group relative rounded-2xl px-4 py-3 shadow-lg ${
+                  message.role === 'user'
+                    ? 'bg-gradient-to-br from-primary-500 to-primary-600 text-white rounded-tr-sm'
+                    : 'bg-white dark:bg-gray-800 text-gray-900 dark:text-white border border-gray-200 dark:border-gray-700 rounded-tl-sm'
+                }`}>
+                  <div className="whitespace-pre-wrap break-words leading-relaxed">{message.content}</div>
+                  
+                  {/* Action Buttons - Show on hover */}
+                  <div className="absolute top-2 right-2 opacity-0 group-hover:opacity-100 transition-opacity flex gap-1">
+                    <button
+                      onClick={() => handleCopyMessage(message.content)}
+                      className={`p-1.5 rounded-lg transition-all ${
+                        message.role === 'user'
+                          ? 'bg-white/20 hover:bg-white/30 text-white'
+                          : 'bg-gray-100 dark:bg-gray-700 hover:bg-gray-200 dark:hover:bg-gray-600 text-gray-600 dark:text-gray-300'
+                      }`}
+                      title="Copy message"
+                    >
+                      <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" />
+                      </svg>
+                    </button>
+                    {message.role === 'user' && (
+                      <button
+                        onClick={() => handleEditMessage(message.id, message.content)}
+                        className={`p-1.5 rounded-lg transition-all ${
+                          message.role === 'user'
+                            ? 'bg-white/20 hover:bg-white/30 text-white'
+                            : 'bg-gray-100 dark:bg-gray-700 hover:bg-gray-200 dark:hover:bg-gray-600 text-gray-600 dark:text-gray-300'
+                        }`}
+                        title="Edit message"
+                      >
+                        <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
+                        </svg>
+                      </button>
+                    )}
+                  </div>
+                  
+                  <div className={`text-xs mt-2 flex items-center justify-between ${
+                    message.role === 'user'
+                      ? 'text-primary-100'
+                      : 'text-gray-500 dark:text-gray-400'
+                  }`}>
+                    <span>{message.timestamp.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
+                  </div>
                 </div>
               </div>
             </div>
           ))}
 
+          {/* Typing Indicator */}
           {loading && (
             <div className="flex justify-start">
-              <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-2xl px-4 py-3">
-                <div className="flex space-x-1.5">
-                  <div className="w-2 h-2 bg-gray-400 rounded-full animate-bounce"></div>
-                  <div className="w-2 h-2 bg-gray-400 rounded-full animate-bounce" style={{ animationDelay: '150ms' }}></div>
-                  <div className="w-2 h-2 bg-gray-400 rounded-full animate-bounce" style={{ animationDelay: '300ms' }}></div>
+              <div className="flex items-start space-x-3 max-w-[75%]">
+                <div className="flex-shrink-0 w-8 h-8 rounded-full bg-gradient-to-br from-gray-400 to-gray-500 dark:from-gray-600 dark:to-gray-700 shadow-lg flex items-center justify-center">
+                  <svg className="w-5 h-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z" />
+                  </svg>
+                </div>
+                <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-2xl rounded-tl-sm px-4 py-3 shadow-lg">
+                  <div className="flex space-x-1.5">
+                    <div className="w-2 h-2 bg-gray-400 dark:bg-gray-500 rounded-full animate-bounce" style={{ animationDelay: '0ms' }}></div>
+                    <div className="w-2 h-2 bg-gray-400 dark:bg-gray-500 rounded-full animate-bounce" style={{ animationDelay: '150ms' }}></div>
+                    <div className="w-2 h-2 bg-gray-400 dark:bg-gray-500 rounded-full animate-bounce" style={{ animationDelay: '300ms' }}></div>
+                  </div>
                 </div>
               </div>
             </div>
           )}
 
+          {/* Error Message */}
           {error && (
-            <div className="bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-xl px-4 py-3">
-              <div className="flex items-start space-x-3">
-                <svg className="w-5 h-5 text-red-600 dark:text-red-400 flex-shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-                </svg>
-                <div className="flex-1">
-                  <p className="text-red-700 dark:text-red-400 font-medium mb-1">{t('common.error')}</p>
-                  <p className="text-sm text-red-600 dark:text-red-400">{error}</p>
-                  {error.includes('API key') && (
-                    <button
-                      onClick={() => setShowSetupWizard(true)}
-                      className="mt-2 text-sm text-red-700 dark:text-red-300 underline hover:no-underline"
-                    >
-                      Fix API Key →
-                    </button>
-                  )}
+            <div className="max-w-4xl mx-auto">
+              <div className="bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-xl px-4 py-3 shadow-lg">
+                <div className="flex items-start space-x-3">
+                  <svg className="w-5 h-5 text-red-600 dark:text-red-400 flex-shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                  </svg>
+                  <div>
+                    <p className="font-semibold text-red-800 dark:text-red-300">Error</p>
+                    <p className="text-sm text-red-700 dark:text-red-400 mt-1">{error}</p>
+                  </div>
                 </div>
               </div>
             </div>
@@ -358,43 +357,87 @@ export default function AIChatTab() {
         </div>
       </div>
 
-      {/* Input */}
-      <div className="p-4 bg-white dark:bg-gray-900 border-t border-gray-200 dark:border-gray-800">
-        <form onSubmit={handleSubmit} className="max-w-4xl mx-auto">
-          <div className="flex space-x-3">
-            <textarea
-              ref={inputRef}
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.shiftKey) {
-                  e.preventDefault()
-                  handleSubmit(e as any)
-                }
-              }}
-              placeholder={t('chat.placeholder')}
-              disabled={loading}
-              rows={1}
-              className="flex-1 px-4 py-3 border border-gray-300 dark:border-gray-600 rounded-xl bg-white dark:bg-gray-800 text-gray-900 dark:text-white resize-none outline-none focus:ring-2 focus:ring-primary-500 disabled:opacity-50"
-              style={{ minHeight: '48px', maxHeight: '120px' }}
-            />
-            <button
-              type="submit"
-              disabled={loading || !input.trim()}
-              className="px-6 py-3 bg-primary-600 hover:bg-primary-700 text-white rounded-xl transition-all disabled:opacity-50 disabled:cursor-not-allowed"
-              title={!selectedProvider ? t('chat.selectProviderFirst') : ''}
-            >
-              {loading ? (
-                <svg className="animate-spin h-5 w-5" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
-                  <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
-                  <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
-                </svg>
-              ) : (
-                t('chat.send')
+      {/* Input Area */}
+      <div className="sticky bottom-0 backdrop-blur-xl bg-white/80 dark:bg-gray-900/80 border-t border-gray-200/50 dark:border-gray-800/50 shadow-lg">
+        <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-4">
+          <form onSubmit={handleSubmit} className="relative">
+            <div className="flex items-end space-x-3">
+              {editingId && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingId(null)
+                    setInput('')
+                  }}
+                  className="px-3 py-2 text-sm text-orange-600 dark:text-orange-400 hover:bg-orange-50 dark:hover:bg-orange-900/20 rounded-lg transition-all"
+                >
+                  Cancel Edit
+                </button>
               )}
-            </button>
-          </div>
-        </form>
+              <button
+                type="button"
+                onClick={handleClearChat}
+                className="px-3 py-2 text-sm text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white hover:bg-gray-100 dark:hover:bg-gray-800 rounded-lg transition-all"
+              >
+                Clear
+              </button>
+              <div className="flex-1 relative">
+                <textarea
+                  ref={inputRef}
+                  value={input}
+                  onChange={(e) => {
+                    setInput(e.target.value)
+                    e.target.style.height = 'auto'
+                    e.target.style.height = `${Math.min(e.target.scrollHeight, 120)}px`
+                  }}
+                  onKeyDown={handleKeyDown}
+                  placeholder={editingId ? "Editing message... (Press Enter to send)" : "Type your message... (Press Enter to send, Shift+Enter for new line)"}
+                  disabled={loading}
+                  rows={1}
+                  className="w-full px-4 py-3 pr-24 bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-600 rounded-2xl focus:ring-2 focus:ring-primary-500 focus:border-transparent dark:text-white placeholder-gray-400 dark:placeholder-gray-500 resize-none outline-none transition-all disabled:opacity-50 disabled:cursor-not-allowed shadow-sm"
+                  style={{ minHeight: '48px', maxHeight: '120px', overflowY: 'auto' }}
+                />
+                <div className="absolute right-12 bottom-3 flex items-center gap-2">
+                  {/* Mic Button */}
+                  <button
+                    type="button"
+                    onClick={isRecording ? handleStopRecording : handleStartRecording}
+                    disabled={loading}
+                    className={`p-2 rounded-lg transition-all ${
+                      isRecording
+                        ? 'bg-red-500 text-white animate-pulse'
+                        : 'text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-700'
+                    } disabled:opacity-50 disabled:cursor-not-allowed`}
+                    title={isRecording ? 'Stop recording' : 'Start voice input'}
+                  >
+                    <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 11a7 7 0 01-7 7m0 0a7 7 0 01-7-7m7 7v4m0 0H8m4 0h4m-4-8a3 3 0 01-3-3V5a3 3 0 116 0v6a3 3 0 01-3 3z" />
+                    </svg>
+                  </button>
+                  <div className="text-xs text-gray-400 dark:text-gray-500">
+                    {input.length}/2000
+                  </div>
+                </div>
+              </div>
+              <button
+                type="submit"
+                disabled={loading || !input.trim()}
+                className="flex-shrink-0 w-12 h-12 bg-gradient-to-br from-primary-500 to-primary-600 hover:from-primary-600 hover:to-primary-700 text-white rounded-2xl flex items-center justify-center transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed shadow-lg hover:shadow-xl hover:scale-105 active:scale-95"
+              >
+                {loading ? (
+                  <svg className="animate-spin h-5 w-5" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                    <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
+                    <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                  </svg>
+                ) : (
+                  <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8" />
+                  </svg>
+                )}
+              </button>
+            </div>
+          </form>
+        </div>
       </div>
     </div>
   )

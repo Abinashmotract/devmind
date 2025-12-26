@@ -70,6 +70,16 @@ export class AIOrchestrator {
         defaultModel: process.env.HUGGINGFACE_DEFAULT_MODEL || 'meta-llama/Llama-2-7b-chat-hf'
       }))
     }
+
+    // Local LLM (Ollama) - Free, no API key required
+    // Always try to initialize local provider (works without API key)
+    const localOllamaUrl = process.env.OLLAMA_LOCAL_URL || 'http://localhost:11434'
+    console.log('  🏠 Attempting to load Local LLM provider (Ollama) at:', localOllamaUrl)
+    this.registerProvider('local-ollama', new LocalLLMProvider({
+      name: 'Local Ollama (Free)',
+      apiKey: null, // No API key needed for local Ollama
+      baseUrl: localOllamaUrl
+    }))
     
     console.log('✅ AI providers initialized.')
   }
@@ -110,51 +120,6 @@ export class AIOrchestrator {
     return false
   }
 
-  /**
-   * Register a custom/local provider
-   * @param {Object} config - Provider configuration
-   */
-  registerCustomProvider(config) {
-    const { type, name, apiKey, baseUrl, ...options } = config
-
-    // Validate API key before creating provider (for providers that need it)
-    if (type !== 'local' && apiKey) {
-      // Check for placeholder/invalid keys
-      if (apiKey === '1234' || apiKey.trim() === '1234' || (apiKey.length < 10 && apiKey !== '')) {
-        throw new Error('Invalid API key provided. API key appears to be a placeholder or too short. Please use a valid API key from the provider\'s website.')
-      }
-    }
-
-    let provider
-    switch (type) {
-      case 'openai':
-        provider = new OpenAIProvider({ name, apiKey, baseUrl, ...options })
-        break
-      case 'anthropic':
-        provider = new AnthropicProvider({ name, apiKey, baseUrl, ...options })
-        break
-      case 'deepseek':
-        provider = new DeepSeekProvider({ name, apiKey, baseUrl, ...options })
-        break
-      case 'ollama-cloud':
-        provider = new OllamaCloudProvider({ name, apiKey, baseUrl, ...options })
-        break
-      case 'huggingface':
-        provider = new HuggingFaceProvider({ name, apiKey, baseUrl, ...options })
-        break
-      case 'local':
-      default:
-        provider = new LocalLLMProvider({ name, apiKey, baseUrl, ...options })
-        break
-    }
-
-    const id = config.id || `custom-${Date.now()}`
-    const registered = this.registerProvider(id, provider)
-    if (!registered) {
-      throw new Error('Failed to register provider. Please check your API key and configuration.')
-    }
-    return id
-  }
 
   /**
    * Get provider by ID

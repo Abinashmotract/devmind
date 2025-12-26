@@ -12,11 +12,7 @@ const validateProjectRequest = [
     .notEmpty()
     .withMessage('Prompt is required')
     .isLength({ min: 10, max: 2000 })
-    .withMessage('Prompt must be between 10 and 2000 characters'),
-  body('providerId')
-    .optional()
-    .isString()
-    .withMessage('Provider ID must be a string')
+    .withMessage('Prompt must be between 10 and 2000 characters')
 ]
 
 // POST /api/project/generate - Generate project structure
@@ -30,10 +26,10 @@ router.post('/generate', validateProjectRequest, async (req, res) => {
       })
     }
 
-    const { prompt, providerId = 'openai' } = req.body
+    const { prompt } = req.body
 
     // Generate project structure
-    const projectStructure = await generateProject(prompt, providerId)
+    const projectStructure = await generateProject(prompt)
 
     res.json({
       success: true,

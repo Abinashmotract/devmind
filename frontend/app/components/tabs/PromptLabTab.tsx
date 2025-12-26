@@ -2,11 +2,8 @@
 
 import { useState, useEffect } from 'react'
 
-interface ComparisonResult {
-  providerId: string
-  providerName: string
+interface PromptResult {
   content: string
-  model: string
   success: boolean
   error?: string
 }
@@ -14,30 +11,13 @@ interface ComparisonResult {
 export default function PromptLabTab() {
   const [prompt, setPrompt] = useState('')
   const [systemPrompt, setSystemPrompt] = useState('You are a helpful AI assistant.')
-  const [providers, setProviders] = useState<any[]>([])
-  const [selectedProviders, setSelectedProviders] = useState<string[]>([])
-  const [results, setResults] = useState<ComparisonResult[]>([])
+  const [result, setResult] = useState<PromptResult | null>(null)
   const [loading, setLoading] = useState(false)
   const [savedPrompts, setSavedPrompts] = useState<any[]>([])
 
   useEffect(() => {
-    fetchProviders()
     loadSavedPrompts()
   }, [])
-
-  const fetchProviders = async () => {
-    try {
-      const backendUrl = process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:5000'
-      const response = await fetch(`${backendUrl}/api/ai/providers`)
-      const data = await response.json()
-      if (data.success) {
-        setProviders(data.providers)
-        setSelectedProviders(data.providers.slice(0, 2).map((p: any) => p.id))
-      }
-    } catch (err) {
-      console.error('Failed to fetch providers:', err)
-    }
-  }
 
   const loadSavedPrompts = () => {
     const saved = localStorage.getItem('savedPrompts')
@@ -47,42 +27,40 @@ export default function PromptLabTab() {
   }
 
   const handleRun = async () => {
-    if (!prompt.trim() || selectedProviders.length === 0) return
+    if (!prompt.trim()) return
 
     setLoading(true)
-    setResults([])
+    setResult(null)
 
     try {
       const backendUrl = process.env.NEXT_PUBLIC_BACKEND_URL || 'http://localhost:5000'
-      const response = await fetch(`${backendUrl}/api/ai/chat/multiple`, {
+      const response = await fetch(`${backendUrl}/api/ai/chat`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          providerIds: selectedProviders,
           message: prompt,
-          systemPrompt,
-          options: { temperature: 0.7 }
+          conversationHistory: systemPrompt ? [{ role: 'system', content: systemPrompt }] : []
         })
       })
 
       if (!response.ok) {
-        throw new Error('Failed to run comparison')
+        const errorData = await response.json().catch(() => ({}))
+        throw new Error(errorData.message || errorData.error || 'Failed to get response')
       }
 
       const data = await response.json()
       
-      const formattedResults = data.results.map((result: any) => ({
-        providerId: result.providerId,
-        providerName: providers.find(p => p.id === result.providerId)?.name || result.providerId,
-        content: result.content || '',
-        model: result.model || '',
-        success: result.success,
-        error: result.error
-      }))
-
-      setResults(formattedResults)
+      setResult({
+        content: data.response || data.content || '',
+        success: true
+      })
     } catch (err) {
-      console.error('Comparison error:', err)
+      console.error('Prompt error:', err)
+      setResult({
+        content: '',
+        success: false,
+        error: err instanceof Error ? err.message : 'Failed to get response'
+      })
     } finally {
       setLoading(false)
     }
@@ -152,37 +130,12 @@ export default function PromptLabTab() {
               />
             </div>
 
-            <div className="bg-white dark:bg-gray-800 rounded-xl p-4 border border-gray-200 dark:border-gray-700">
-              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                Select Providers
-              </label>
-              <div className="space-y-2">
-                {providers.map(provider => (
-                  <label key={provider.id} className="flex items-center space-x-2">
-                    <input
-                      type="checkbox"
-                      checked={selectedProviders.includes(provider.id)}
-                      onChange={(e) => {
-                        if (e.target.checked) {
-                          setSelectedProviders([...selectedProviders, provider.id])
-                        } else {
-                          setSelectedProviders(selectedProviders.filter(id => id !== provider.id))
-                        }
-                      }}
-                      className="rounded border-gray-300 text-primary-600 focus:ring-primary-500"
-                    />
-                    <span className="text-sm text-gray-700 dark:text-gray-300">{provider.name}</span>
-                  </label>
-                ))}
-              </div>
-            </div>
-
             <button
               onClick={handleRun}
-              disabled={loading || !prompt.trim() || selectedProviders.length === 0}
+              disabled={loading || !prompt.trim()}
               className="w-full px-4 py-3 bg-primary-600 hover:bg-primary-700 text-white rounded-lg disabled:opacity-50 disabled:cursor-not-allowed"
             >
-              {loading ? 'Running...' : 'Run Comparison'}
+              {loading ? 'Running...' : 'Run Prompt'}
             </button>
 
             {/* Saved Prompts */}
@@ -206,32 +159,25 @@ export default function PromptLabTab() {
 
           {/* Right Panel - Results */}
           <div className="lg:col-span-2">
-            {results.length > 0 ? (
-              <div className="grid grid-cols-1 gap-4">
-                {results.map((result, index) => (
-                  <div
-                    key={index}
-                    className="bg-white dark:bg-gray-800 rounded-xl p-4 border border-gray-200 dark:border-gray-700"
-                  >
-                    <div className="flex items-center justify-between mb-3">
-                      <h3 className="font-semibold text-gray-900 dark:text-white">
-                        {result.providerName}
-                      </h3>
-                      {result.model && (
-                        <span className="text-xs text-gray-500 dark:text-gray-400">{result.model}</span>
-                      )}
-                    </div>
-                    {result.success ? (
-                      <div className="text-gray-700 dark:text-gray-300 whitespace-pre-wrap">
-                        {result.content}
-                      </div>
-                    ) : (
-                      <div className="text-red-600 dark:text-red-400">
-                        Error: {result.error}
-                      </div>
-                    )}
+            {result ? (
+              <div className="bg-white dark:bg-gray-800 rounded-xl p-6 border border-gray-200 dark:border-gray-700 h-full">
+                {result.success ? (
+                  <div className="text-gray-700 dark:text-gray-300 whitespace-pre-wrap">
+                    {result.content}
                   </div>
-                ))}
+                ) : (
+                  <div className="text-red-600 dark:text-red-400">
+                    <p className="font-semibold mb-2">Error</p>
+                    <p>{result.error}</p>
+                  </div>
+                )}
+              </div>
+            ) : loading ? (
+              <div className="h-full flex items-center justify-center bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700">
+                <div className="text-center">
+                  <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary-600 mx-auto mb-4"></div>
+                  <p className="text-gray-600 dark:text-gray-400">Processing...</p>
+                </div>
               </div>
             ) : (
               <div className="h-full flex items-center justify-center bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700">
@@ -241,7 +187,7 @@ export default function PromptLabTab() {
                     No results yet
                   </h3>
                   <p className="text-gray-600 dark:text-gray-400">
-                    Enter a prompt and run comparison to see side-by-side results
+                    Enter a prompt and run it to see the result
                   </p>
                 </div>
               </div>

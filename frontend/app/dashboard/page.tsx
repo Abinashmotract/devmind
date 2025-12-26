@@ -6,7 +6,6 @@ import DashboardLayout from '../components/DashboardLayout'
 import AIChatTab from '../components/tabs/AIChatTab'
 import PromptLabTab from '../components/tabs/PromptLabTab'
 import ProjectGeneratorTab from '../components/tabs/ProjectGeneratorTab'
-import ModelsTab from '../components/tabs/ModelsTab'
 import DevUtilitiesTab from '../components/tabs/DevUtilitiesTab'
 import FileAnalyzerTab from '../components/tabs/FileAnalyzerTab'
 import UsageTab from '../components/tabs/UsageTab'
@@ -24,7 +23,7 @@ export default function DashboardPage() {
       setUserEmail(email)
       // Restore last active tab
       const lastTab = localStorage.getItem('lastActiveTab')
-      if (lastTab) {
+      if (lastTab && lastTab !== 'models') {
         setActiveTab(lastTab)
       }
     }
@@ -52,8 +51,6 @@ export default function DashboardPage() {
         return <PromptLabTab />
       case 'project-generator':
         return <ProjectGeneratorTab />
-      case 'models':
-        return <ModelsTab />
       case 'utilities':
         return <DevUtilitiesTab />
       case 'file-analyzer':
